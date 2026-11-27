@@ -48,12 +48,19 @@ $settings = @{
     VICTORY_THIN = '1'; VICTORY_THIN_THREADS = '8'; VICTORY_UNDER_THREADS = '6'; VICTORY_LAND_THREADS = '4'
     VICTORY_PIPELINE_WORKERS = '3'; VICTORY_MAP_THREADS = '1'
     VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
+    # Avoid stalling the submission thread under the submission lock when the
+    # dynamic descriptor pool is exhausted (PR #83); needs VICTORY_RELAY above.
+    VICTORY_DYNAMIC_WAIT = '1'
     VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'; VICTORY_CARD_AWAKE = '1'
     VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_PLACED_ORDER = '1'
 
     # 2. 16 GB RAM & 8 GB VRAM Protection (Vice-Tay Laptop + Yaekai-3070 Fusion)
     VICTORY_WORKING_SET_MB = "$WorkingSetMB"
+    # Physical pages in 2 MiB sections instead of one giant section, so
+    # Windows' large-page rebuild worker does not stall every map/unmap
+    # while walking it (PR #44; measured on an 8 GB Ada mobile GPU).
+    VICTORY_SECTION_MB = '2'
     VICTORY_DSTORAGE_IO = 'direct'
     VICTORY_NO_WATCHDOG = '1'
     VICTORY_TEXTURE_MIP_DROP = "$MipDrop"
