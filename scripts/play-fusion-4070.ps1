@@ -5,7 +5,8 @@
 # 3. TaynanGT/Vice-Tay 16GB Laptop Preset (VICTORY_WORKING_SET_MB, VICTORY_DSTORAGE_IO=direct, VICTORY_WINDOWS_BAR_MB, 8-core thread tuning)
 # 4. Custom PC Controls (WASD + Shift + Space + F + F4 Mouse Look & Triggers)
 param(
-    [Parameter(Mandatory)][string]$Exe,
+    # Defaults to game_dir in victory.toml (currently your G:\ dump) + game_scarlett_master.exe.
+    [string]$Exe = '',
     [ValidateSet('diag', 'release')][string]$Build = 'release',
     [switch]$SeriesS = $true,
     [switch]$SeriesX,
@@ -21,6 +22,20 @@ param(
 )
 if ($SeriesX) { $SeriesS = $false }
 $repo = Split-Path $PSScriptRoot -Parent
+if (-not $Exe) {
+    # VICTORY_GAME_DIR (if set) takes precedence over victory.toml, same as the layer itself.
+    $gameDir = $env:VICTORY_GAME_DIR
+    if (-not $gameDir) {
+        $tomlFile = Join-Path $repo 'victory.toml'
+        if (Test-Path -LiteralPath $tomlFile) {
+            foreach ($line in Get-Content -LiteralPath $tomlFile) {
+                if ($line -match "^\s*game_dir\s*=\s*['""](.+?)['""]") { $gameDir = $Matches[1]; break }
+            }
+        }
+    }
+    if ($gameDir) { $Exe = Join-Path $gameDir 'game_scarlett_master.exe' }
+}
+if (-not $Exe) { Write-Host "No -Exe given, and no game_dir in victory.toml to default it from."; return }
 $menuFile = Join-Path $repo 'victory-settings.txt'
 $menu = [ordered]@{}
 if (Test-Path -LiteralPath $menuFile) {
