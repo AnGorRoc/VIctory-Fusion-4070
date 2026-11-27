@@ -24,6 +24,8 @@ use crate::{HleExport, HleModule};
 // PS5 pads (DualSense, DualSense Edge) read straight from HID, USB or Bluetooth (from AnyXboxX's VIctory copy).
 #[cfg(any(windows, test))]
 mod dualsense;
+#[cfg(any(windows, test))]
+pub(crate) mod controls;
 
 /// The documented errors.
 pub const DEVICE_DISCONNECTED: HRESULT = 0x838A_0001_u32 as i32;
@@ -161,7 +163,9 @@ trait Source: Send {
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
 }
 
+#[cfg(any(windows, test))]
 fn fallback(keys: &[KeyState]) -> PadState {
+    let cfg = controls::get();
     let on = |vk: u8| {
         if keys.iter().any(|k| k.virtual_key == vk) {
             1.0
@@ -185,70 +189,71 @@ fn fallback(keys: &[KeyState]) -> PadState {
     };
 
     if driving {
-        // Vehicle Driving Mode (toggled automatically on F or manually with CapsLock / F5):
-        // - W: Accelerate (Right Trigger = 1.0)
-        // - S: Brake / Reverse (Left Trigger = 1.0)
-        // - A / D: Steer Left / Right (Left Stick X)
-        // - Space: Handbrake (Right Shoulder / RB)
-        // - Left Shift / Left Ctrl: Lean / Pitch Forward & Back (Left Stick Y)
-        // - E: Horn (Left Stick Click / L3)
-        // - Q / Tab: Radio / Vehicle Weapon (Left Shoulder / LB)
-        // - Left Click: Fire Drive-by Weapon (Left Shoulder / LB or RT)
-        // - Right Click: Aim Drive-by Weapon (Left Trigger / LT)
-        // - F: Exit Vehicle (Y)
-        // - V: Change Camera (VIEW), C / MMB: Look Behind (R3)
+        // Vehicle Driving Mode (configured via victory-controls.ini or toggled with F / CapsLock / F5)
         let mut buttons = 0;
-        for &(vk, bit) in &FALLBACK_BUTTONS {
-            if on(vk) == 0.0 {
-                continue;
-            }
-            match vk {
-                0x20 => buttons |= RIGHT_SHOULDER, // Space -> Handbrake (RB) instead of A
-                b'E' => buttons |= LEFT_STICK,     // E -> Horn (L3)
-                0xA0 | 0xA2 => {}                  // Shift / Ctrl control pitch (Left Stick Y) in vehicles
-                _ => buttons |= bit,
-            }
-        }
-        if on(b'C') != 0.0 {
-            buttons |= RIGHT_STICK; // C -> Look Behind (R3) while driving
-        }
-        if on(0x01) != 0.0 {
-            buttons |= LEFT_SHOULDER; // LMB -> Drive-by fire (LB)
-        }
+        if on(cfg.drive_handbrake) > 0.0 { buttons |= RIGHT_SHOULDER; }
+        if on(cfg.drive_exit_vehicle) > 0.0 { buttons |= Y; }
+        if on(cfg.drive_horn) > 0.0 { buttons |= LEFT_STICK; }
+        if on(cfg.drive_radio) > 0.0 { buttons |= LEFT_SHOULDER; }
+        if on(cfg.drive_fire) > 0.0 { buttons |= LEFT_SHOULDER; }
+        if on(cfg.drive_look_behind) > 0.0 || on(0x04) > 0.0 { buttons |= RIGHT_STICK; }
+        if on(cfg.change_camera) > 0.0 { buttons |= VIEW; }
+        if on(cfg.pause_menu) > 0.0 { buttons |= MENU; }
+        if on(cfg.accept) > 0.0 { buttons |= A; }
+        if on(cfg.cancel) > 0.0 { buttons |= B; }
+        if on(cfg.dpad_up) > 0.0 { buttons |= UP; }
+        if on(cfg.dpad_down) > 0.0 { buttons |= DOWN; }
+        if on(cfg.dpad_left) > 0.0 { buttons |= LEFT; }
+        if on(cfg.dpad_right) > 0.0 { buttons |= RIGHT; }
+
         PadState {
             buttons,
-            left_trigger: on(b'S').max(on(b'Z')).max(on(0x02)),
-            right_trigger: on(b'W').max(on(0x01)),
-            left_x: on(b'D') - on(b'A'),
-            left_y: on(0xA0) - on(0xA2),
+            left_trigger: on(cfg.drive_brake).max(on(cfg.drive_aim)).max(on(0x02)),
+            right_trigger: on(cfg.drive_accelerate).max(on(0x01)),
+            left_x: on(cfg.drive_steer_right) - on(cfg.drive_steer_left),
+            left_y: on(cfg.drive_pitch_up) - on(cfg.drive_pitch_down),
             right_x,
             right_y,
         }
     } else {
-        // On-Foot Mode (Standard PC Shooter + GTA On-Foot):
-        // - W / A / S / D: Move (Left Stick X/Y)
-        // - Left Shift: Sprint (A + L3)
-        // - Space: Jump / Climb (X) + A
-        // - Left Click (or C): Fire / Attack (RT)
-        // - Right Click (or Z): Aim (LT)
-        let mut buttons = FALLBACK_BUTTONS
-            .iter()
-            .filter(|(vk, _)| on(*vk) != 0.0)
-            .fold(0, |all, (_, bit)| all | bit);
-        if on(0xA0) != 0.0 {
-            // Left Shift also holds A so GTA console tap/hold-A sprinting works alongside L3
-            buttons |= A;
-        }
+        // On-Foot Mode (configured via victory-controls.ini)
+        let mut buttons = 0;
+        // Sprint: maps to cfg.sprint_button (default L3 / LeftStick). NEVER A, so Shift NEVER JUMPS!
+        if on(cfg.sprint) > 0.0 { buttons |= cfg.sprint_button; }
+        // Jump: maps to cfg.jump_button (default A)
+        if on(cfg.jump) > 0.0 { buttons |= cfg.jump_button; }
+        // Crouch: maps to cfg.crouch_button (default B)
+        if on(cfg.crouch) > 0.0 { buttons |= cfg.crouch_button; }
+        if on(cfg.enter_vehicle) > 0.0 { buttons |= Y; }
+        if on(cfg.reload) > 0.0 { buttons |= X; }
+        if on(cfg.cover) > 0.0 { buttons |= RIGHT_SHOULDER; }
+        if on(cfg.action) > 0.0 { buttons |= X | RIGHT_SHOULDER; }
+        if on(cfg.weapon_wheel) > 0.0 { buttons |= LEFT_SHOULDER; }
+        if on(cfg.look_behind) > 0.0 || on(0x04) > 0.0 { buttons |= RIGHT_STICK; }
+        if on(cfg.change_camera) > 0.0 { buttons |= VIEW; }
+        if on(cfg.pause_menu) > 0.0 { buttons |= MENU; }
+        if on(cfg.accept) > 0.0 { buttons |= A; }
+        if on(cfg.cancel) > 0.0 { buttons |= B; }
+        if on(cfg.dpad_up) > 0.0 { buttons |= UP; }
+        if on(cfg.dpad_down) > 0.0 { buttons |= DOWN; }
+        if on(cfg.dpad_left) > 0.0 { buttons |= LEFT; }
+        if on(cfg.dpad_right) > 0.0 { buttons |= RIGHT; }
+
         PadState {
             buttons,
-            left_trigger: (on(b'Z') as f32).max(on(0x02)),
-            right_trigger: (on(b'C') as f32).max(on(0x01)),
-            left_x: on(b'D') - on(b'A'),
-            left_y: on(b'W') - on(b'S'),
+            left_trigger: on(cfg.aim).max(on(b'Z')).max(on(0x02)),
+            right_trigger: on(cfg.fire).max(on(b'C')).max(on(0x01)),
+            left_x: on(cfg.move_right) - on(cfg.move_left),
+            left_y: on(cfg.move_forward) - on(cfg.move_backward),
             right_x,
             right_y,
         }
     }
+}
+
+#[cfg(not(any(windows, test)))]
+fn fallback(_keys: &[KeyState]) -> PadState {
+    PadState::default()
 }
 
 #[cfg(windows)]
@@ -1631,7 +1636,7 @@ mod host {
             let f5_down = unsafe { GetAsyncKeyState(0x74) } < 0; // VK_F5
             let caps_down = unsafe { GetAsyncKeyState(0x14) } < 0; // VK_CAPITAL (Caps Lock)
             let f_down = unsafe { GetAsyncKeyState(b'F' as i32) } < 0; // F (Enter/Exit Vehicle)
-            let auto_f = std::env::var_os("VICTORY_AUTO_DRIVE_F").is_none_or(|v| v != "0");
+            let auto_f = std::env::var_os("VICTORY_AUTO_DRIVE_F").map_or_else(|| controls::get().auto_drive_toggle, |v| v != "0");
 
             let toggled_manual = (f5_down && !st.f5_was_down) || (caps_down && !st.caps_was_down);
             let toggled_auto = auto_f && f_down && !st.f_was_down;
@@ -1726,7 +1731,7 @@ mod host {
         let sens: f32 = std::env::var("VICTORY_MOUSE_SENS")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(16.0);
+            .unwrap_or_else(|| controls::get().mouse_sens);
         let decay = 0.5_f32.powf(dt / 0.045);
         st.smooth_x = (st.smooth_x * decay + (dx / sens)).clamp(-1.0, 1.0);
         st.smooth_y = (st.smooth_y * decay + (-dy / sens)).clamp(-1.0, 1.0);
