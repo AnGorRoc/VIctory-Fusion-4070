@@ -61,7 +61,15 @@
   SDK, `D3D12Core.dll`, about 22 MB from nuget.org). It goes into a `D3D12`
   folder beside `victory.exe`. `victory.exe get-d3d12` does the same by hand.
   The file is checked against Microsoft's signature and the tested SHA-256.
-  Windows 11 keeps using its own runtime.
+  Windows 11 keeps using its own runtime. A `D3D12` folder that is already
+  there, for example from a repack or another guide (1.618, 1.620), is used
+  at the version of its `D3D12Core.dll`. Before v2026.11.27.4 that version
+  had to be 1.614, or Windows refused Direct3D 12 with `0x887E0003`.
+- C: drive full? Set `VICTORY_HOME` to another folder, once, in a command
+  prompt: `setx VICTORY_HOME D:\victory`. Then start victory.exe from a new
+  window. Settings, saves, caches, logs and the downloads all go there
+  instead of `%LOCALAPPDATA%\victory`. To keep what you have, move that
+  folder's contents there first.
 - You need Windows 10 or 11, 32 GB of RAM or more, an SSD and an NVIDIA
   GeForce RTX card with a recent driver. This repository and its releases
   contain no game files.
@@ -72,12 +80,19 @@
   (a mark is kept in `%LOCALAPPDATA%\victory\warmed`).
 - RTX 20 and 30 cards can try DLSS frame generation with the
   [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) mod (not ours, and
-  not tested with this fork, which was only run on an RTX 50). Download it from
-  its own releases, rename `MFGUnlocker.dll` to `winmm.dll` and put it beside
-  `victory.exe`. victory.exe loads `winmm.dll`, so Windows starts the mod with it.
-  The start's notice then says "UNLOCKED BY A MOD" and the log names the DLL. If
-  the game crashes or frame generation fails, delete that `winmm.dll`. FSR 3
-  frame generation (2x) is the supported way on those cards.
+  not tested with this fork, which was only run on an RTX 50). It is an option,
+  off by default: **F1, MFG UNLOCKER, ON**, then restart. On, the next start
+  downloads it by itself from the mod's own GitHub release (v1.7.2, about 5 MB,
+  checked against the SHA-256 its author published) into
+  `%LOCALAPPDATA%\victory\mfg-unlocker`, and every start loads it. Nothing is
+  renamed or copied. On an RTX 20 or 30 the first start also asks once (No unless
+  you type y). `victory.exe get-mfg` downloads it by hand. The mod writes its own
+  `RTXMFG-...` logs and settings beside `victory.exe`, and Backspace opens its
+  menu. The start's notice says "UNLOCKED BY A MOD" and the log says it was
+  loaded. If the game crashes or frame generation fails, turn it off in F1 (or
+  add `VICTORY_MFG_UNLOCKER=` to `%LOCALAPPDATA%\victory\victory-settings.txt`).
+  FSR 3 frame generation (2x) is the supported way on those cards. A
+  `winmm.dll` copy of the mod beside `victory.exe` still works too.
 
 **In the game**
 
