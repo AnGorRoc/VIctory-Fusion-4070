@@ -166,8 +166,28 @@ trait Source: Send {
 #[cfg(any(windows, test))]
 fn fallback(keys: &[KeyState]) -> PadState {
     let cfg = controls::get();
+    let is_key_down = |vk: u8| -> bool {
+        keys.iter().any(|k| {
+            if k.virtual_key == vk {
+                return true;
+            }
+            // Match any Shift variant (Left, Right, generic)
+            if (vk == 0xA0 || vk == 0xA1 || vk == 0x10) && (k.virtual_key == 0xA0 || k.virtual_key == 0xA1 || k.virtual_key == 0x10) {
+                return true;
+            }
+            // Match any Ctrl variant (Left, Right, generic)
+            if (vk == 0xA2 || vk == 0xA3 || vk == 0x11) && (k.virtual_key == 0xA2 || k.virtual_key == 0xA3 || k.virtual_key == 0x11) {
+                return true;
+            }
+            // Match any Alt variant (Left, Right, generic)
+            if (vk == 0xA4 || vk == 0xA5 || vk == 0x12) && (k.virtual_key == 0xA4 || k.virtual_key == 0xA5 || k.virtual_key == 0x12) {
+                return true;
+            }
+            false
+        })
+    };
     let on = |vk: u8| {
-        if keys.iter().any(|k| k.virtual_key == vk) {
+        if is_key_down(vk) {
             1.0
         } else {
             0.0

@@ -71,11 +71,11 @@ impl Default for ControlsConfig {
             move_left: b'A',
             move_right: b'D',
             sprint: 0xA0,        // Left Shift
-            sprint_button: A,    // In GTA console layout, A is Sprint (Hold/Tap A to sprint)!
+            sprint_button: LEFT_STICK, // L3 (Sprint) - never A, so Shift NEVER jumps!
             jump: 0x20,          // Space
-            jump_button: X,      // In GTA console layout, X is Jump / Climb / Vault!
+            jump_button: A,      // A (Jump) - Space makes character jump!
             crouch: 0xA2,        // Left Ctrl
-            crouch_button: LEFT_STICK, // In GTA console layout, L3 is Stealth / Crouch!
+            crouch_button: B,    // B (Crouch / Stealth in FPS scheme)
             enter_vehicle: b'F', // F -> Y
             reload: b'R',        // R -> B (Reload / Melee)
             cover: b'Q',         // Q -> RB (Take Cover)
