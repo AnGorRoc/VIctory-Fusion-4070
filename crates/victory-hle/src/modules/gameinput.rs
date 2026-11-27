@@ -74,24 +74,24 @@ const POLL: Duration = Duration::from_millis(8);
 /// triggers Z/C or Right/Left Mouse (and S/W in Driving Mode).
 const FALLBACK_BUTTONS: [(u8, u32); 20] = [
     (0x1B, MENU), // Esc
-    (0x09, VIEW), // Tab
+    (0x09, LEFT_SHOULDER), // Tab (LB - Weapon Wheel)
     (0x0D, A),    // Enter
-    (0x20, A),    // Space (PC Jump / Run / Accept; Handbrake RB in Driving Mode)
+    (0x20, X),    // Space (PC Jump / Vault X)
     (0x08, B),    // Backspace
-    (0xA2, B),    // Left Ctrl (PC Crouch / Cancel)
+    (0xA2, LEFT_STICK), // Left Ctrl (PC Stealth / Crouch L3)
     (b'X', X),
-    (b'R', X),    // R (PC Reload / Action X)
+    (b'R', B),    // R (PC Reload / Action B)
     (b'Y', Y),
-    (b'F', Y),    // F (PC Enter/Exit Vehicle - also toggles Driving Mode)
+    (b'F', Y),    // F (PC Enter/Exit Vehicle)
     (0x26, UP),   // arrows
     (0x28, DOWN),
     (0x25, LEFT),
     (0x27, RIGHT),
-    (b'Q', LEFT_SHOULDER),
-    (b'E', RIGHT_SHOULDER),
-    (0xA0, LEFT_STICK),  // Left Shift (PC Sprint / L3)
+    (b'Q', RIGHT_SHOULDER), // Q (RB - Take Cover)
+    (b'E', RIGHT), // E (Context / Talk)
+    (0xA0, A),    // Left Shift (PC Sprint A)
     (b'H', RIGHT_STICK), // H (R3)
-    (b'V', RIGHT_STICK), // V (PC Look Behind / Stealth / R3)
+    (b'V', VIEW), // V (PC Camera View)
     (0x04, RIGHT_STICK), // Middle Mouse Button (R3)
 ];
 
@@ -218,16 +218,19 @@ fn fallback(keys: &[KeyState]) -> PadState {
     } else {
         // On-Foot Mode (configured via victory-controls.ini)
         let mut buttons = 0;
-        // Sprint: maps to cfg.sprint_button (default L3 / LeftStick). NEVER A, so Shift NEVER JUMPS!
+        // Sprint: Shift -> A (in GTA console layout, A is Sprint!)
         if on(cfg.sprint) > 0.0 { buttons |= cfg.sprint_button; }
-        // Jump: maps to cfg.jump_button (default A)
+        // Jump: Space -> X (in GTA console layout, X is Jump / Vault!)
         if on(cfg.jump) > 0.0 { buttons |= cfg.jump_button; }
-        // Crouch: maps to cfg.crouch_button (default B)
+        // Crouch: Ctrl -> L3 (in GTA console layout, L3 is Stealth / Crouch!)
         if on(cfg.crouch) > 0.0 { buttons |= cfg.crouch_button; }
         if on(cfg.enter_vehicle) > 0.0 { buttons |= Y; }
-        if on(cfg.reload) > 0.0 { buttons |= X; }
+        // Reload / Melee: R -> B
+        if on(cfg.reload) > 0.0 { buttons |= B; }
+        // Cover: Q -> RB (in GTA console layout, RB is Take Cover!)
         if on(cfg.cover) > 0.0 { buttons |= RIGHT_SHOULDER; }
-        if on(cfg.action) > 0.0 { buttons |= X | RIGHT_SHOULDER; }
+        if on(cfg.action) > 0.0 { buttons |= RIGHT; }
+        // Weapon Wheel: Tab -> LB (in GTA console layout, LB is Weapon Wheel!)
         if on(cfg.weapon_wheel) > 0.0 { buttons |= LEFT_SHOULDER; }
         if on(cfg.look_behind) > 0.0 || on(0x04) > 0.0 { buttons |= RIGHT_STICK; }
         if on(cfg.change_camera) > 0.0 { buttons |= VIEW; }
@@ -241,8 +244,10 @@ fn fallback(keys: &[KeyState]) -> PadState {
 
         PadState {
             buttons,
-            left_trigger: on(cfg.aim).max(on(b'Z')).max(on(0x02)),
-            right_trigger: on(cfg.fire).max(on(b'C')).max(on(0x01)),
+            // On foot: aim is RMB or Z; Down Arrow is fallback reverse in vehicle
+            left_trigger: on(cfg.aim).max(on(b'Z')).max(on(0x28)).max(on(0x02)),
+            // On foot: fire is LMB or C; Up Arrow is fallback gas in vehicle
+            right_trigger: on(cfg.fire).max(on(b'C')).max(on(0x26)).max(on(0x01)),
             left_x: on(cfg.move_right) - on(cfg.move_left),
             left_y: on(cfg.move_forward) - on(cfg.move_backward),
             right_x,
@@ -1589,7 +1594,6 @@ mod host {
         driving_mode: bool,
         f4_was_down: bool,
         f5_was_down: bool,
-        caps_was_down: bool,
         f_was_down: bool,
         smooth_x: f32,
         smooth_y: f32,
@@ -1603,7 +1607,6 @@ mod host {
         driving_mode: false,
         f4_was_down: false,
         f5_was_down: false,
-        caps_was_down: false,
         f_was_down: false,
         smooth_x: 0.0,
         smooth_y: 0.0,
@@ -1629,37 +1632,35 @@ mod host {
     }
 
     pub(super) fn driving_mode_enabled() -> bool {
+        let is_focused = focused() && !victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        if !is_focused {
+            return false;
+        }
+
+        let cfg = controls::get();
+        // Hardware Caps Lock toggle state (LED indicator on keyboard):
+        let caps_on = unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x14) & 1) != 0 };
+
         let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
         ensure_init(&mut st);
-        let is_focused = focused() && !victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
-        if is_focused {
-            let f5_down = unsafe { GetAsyncKeyState(0x74) } < 0; // VK_F5
-            let caps_down = unsafe { GetAsyncKeyState(0x14) } < 0; // VK_CAPITAL (Caps Lock)
+
+        let f5_down = unsafe { GetAsyncKeyState(0x74) } < 0; // VK_F5
+        if f5_down && !st.f5_was_down {
+            st.driving_mode = !st.driving_mode;
+            tracing::info!(driving_mode = st.driving_mode, "F5 toggled driving mode");
+        }
+        st.f5_was_down = f5_down;
+
+        if cfg.auto_drive_toggle {
             let f_down = unsafe { GetAsyncKeyState(b'F' as i32) } < 0; // F (Enter/Exit Vehicle)
-            let auto_f = std::env::var_os("VICTORY_AUTO_DRIVE_F").map_or_else(|| controls::get().auto_drive_toggle, |v| v != "0");
-
-            let toggled_manual = (f5_down && !st.f5_was_down) || (caps_down && !st.caps_was_down);
-            let toggled_auto = auto_f && f_down && !st.f_was_down;
-
-            if toggled_manual || toggled_auto {
+            if f_down && !st.f_was_down {
                 st.driving_mode = !st.driving_mode;
-                let reason = if toggled_manual { "CapsLock/F5" } else { "F (Enter/Exit Vehicle)" };
-                tracing::info!(
-                    driving_mode = st.driving_mode,
-                    trigger = reason,
-                    "PC Control Mode switched: {}",
-                    if st.driving_mode {
-                        "VEHICLE DRIVING (W=Accelerate RT, S=Brake/Reverse LT, A/D=Steer, Space=Handbrake RB, E=Horn)"
-                    } else {
-                        "ON-FOOT (WASD=Move, Shift=Sprint, Space=Jump, LMB=Fire, RMB=Aim)"
-                    }
-                );
+                tracing::info!(driving_mode = st.driving_mode, "F auto-toggled driving mode");
             }
-            st.f5_was_down = f5_down;
-            st.caps_was_down = caps_down;
             st.f_was_down = f_down;
         }
-        st.driving_mode
+
+        caps_on || st.driving_mode
     }
 
     pub(super) fn poll_mouse_stick() -> (f32, f32) {

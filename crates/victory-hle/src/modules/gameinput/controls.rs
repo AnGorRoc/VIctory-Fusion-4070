@@ -71,46 +71,46 @@ impl Default for ControlsConfig {
             move_left: b'A',
             move_right: b'D',
             sprint: 0xA0,        // Left Shift
-            sprint_button: LEFT_STICK, // L3 ONLY: never A, so Shift NEVER JUMPS!
+            sprint_button: A,    // In GTA console layout, A is Sprint (Hold/Tap A to sprint)!
             jump: 0x20,          // Space
-            jump_button: A,      // A (Jump in FPS layout)
+            jump_button: X,      // In GTA console layout, X is Jump / Climb / Vault!
             crouch: 0xA2,        // Left Ctrl
-            crouch_button: B,    // B (Crouch)
-            enter_vehicle: b'F', // F
-            reload: b'R',        // R -> X
-            cover: b'Q',         // Q -> RB
-            action: b'E',        // E -> RB / X
-            weapon_wheel: 0x09,  // Tab -> LB
-            look_behind: 0x04,   // Middle Mouse (MMB) / H -> R3
+            crouch_button: LEFT_STICK, // In GTA console layout, L3 is Stealth / Crouch!
+            enter_vehicle: b'F', // F -> Y
+            reload: b'R',        // R -> B (Reload / Melee)
+            cover: b'Q',         // Q -> RB (Take Cover)
+            action: b'E',        // E -> D-Pad Right / Context
+            weapon_wheel: 0x09,  // Tab -> LB (Weapon Wheel)
+            look_behind: 0x04,   // Middle Mouse (MMB) / C -> R3 (Look Behind)
             change_camera: b'V', // V -> VIEW
             pause_menu: 0x1B,    // Esc -> MENU
             accept: 0x0D,        // Enter -> A
             cancel: 0x08,        // Backspace -> B
-            aim: 0x02,           // RMB or Z
-            fire: 0x01,          // LMB or C
-            dpad_up: 0x26,       // Arrow Up
-            dpad_down: 0x28,     // Arrow Down
+            aim: 0x02,           // RMB or Z -> LT (Aim)
+            fire: 0x01,          // LMB or C -> RT (Fire / Punch)
+            dpad_up: 0x26,       // Arrow Up (Phone)
+            dpad_down: 0x28,     // Arrow Down (Radar)
             dpad_left: 0x25,     // Arrow Left
             dpad_right: 0x27,    // Arrow Right
 
             // Driving:
-            drive_accelerate: b'W',
-            drive_brake: b'S',
-            drive_steer_left: b'A',
-            drive_steer_right: b'D',
-            drive_handbrake: 0x20, // Space -> Handbrake (RB)
-            drive_exit_vehicle: b'F',
-            drive_horn: b'E',      // E -> Horn (L3)
-            drive_radio: b'Q',     // Q -> Radio (LB)
-            drive_pitch_up: 0xA0,  // Shift -> Pitch Forward (Stick Y+)
-            drive_pitch_down: 0xA2,// Ctrl -> Pitch Backward (Stick Y-)
-            drive_look_behind: b'C',
-            drive_aim: 0x02,       // RMB -> Aim driveby
-            drive_fire: 0x01,      // LMB -> Fire driveby (LB)
+            drive_accelerate: b'W', // W -> Gas (RT)
+            drive_brake: b'S',      // S -> Brake / Reverse (LT)
+            drive_steer_left: b'A', // A -> Steer Left
+            drive_steer_right: b'D',// D -> Steer Right
+            drive_handbrake: 0x20,  // Space -> Handbrake (RB)
+            drive_exit_vehicle: b'F',// F -> Exit (Y)
+            drive_horn: b'E',       // E -> Horn (L3)
+            drive_radio: 0x09,      // Tab -> Radio (LB)
+            drive_pitch_up: 0xA0,   // Shift -> Pitch Forward (Stick Y+)
+            drive_pitch_down: 0xA2, // Ctrl -> Pitch Backward (Stick Y-)
+            drive_look_behind: 0x04,// MMB / C -> Look Behind (R3)
+            drive_aim: 0x02,        // RMB -> Aim driveby (LT)
+            drive_fire: 0x01,       // LMB -> Fire driveby (LB)
 
             // General:
             mouse_sens: 16.0,
-            auto_drive_toggle: true,
+            auto_drive_toggle: false, // Default false: Caps Lock toggle is used, eliminating accidental F desyncs!
         }
     }
 }
