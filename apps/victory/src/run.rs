@@ -66,9 +66,16 @@ pub fn run(
     // scale with its own FidelityFX upscaling (no Streamline): DLSS's
     // comparison, and on Series X what that path alone looks like.
     let fsr_path = std::env::var_os("VICTORY_FSR_PATH").is_some_and(|v| v == "1");
-    let upscaler = (available.dlss || available.framegen || fsr_path).then_some(asked.mode);
+    let mut upscaler_mode = asked.mode;
+    if matches!(console, Console::SeriesS) && upscaler_mode == victory_hle::streamline::Mode::Dlaa {
+        println!(
+            "upscaling      Series S profile clamps DLAA (1.0x) to Quality (1280x720 -> 1920x1080 native Series S target) to prevent title assert +0x2219650"
+        );
+        upscaler_mode = victory_hle::streamline::Mode::Quality;
+    }
+    let upscaler = (available.dlss || available.framegen || fsr_path).then_some(upscaler_mode);
     if fsr_path && !asked.any() {
-        println!("upscaling      the title's own FidelityFX at the {} scale (VICTORY_FSR_PATH=1)", asked.mode.name());
+        println!("upscaling      the title's own FidelityFX at the {} scale (VICTORY_FSR_PATH=1)", upscaler_mode.name());
     }
     if asked.any() {
         println!(
@@ -244,6 +251,8 @@ pub fn run(
     let interposed = victory_hle::modules::fidelityfx::Interpose { inner: &with_dlls };
     show(&exe_name, image.bind_imports(&interposed, policy)?);
     if execute {
+        #[cfg(windows)]
+        victory_loader::working_set::apply_asked();
         let size = image.info().size_of_image as usize;
         // SAFETY: the image stays mapped, and nothing of it has run yet.
         unsafe { victory_loader::write_sites::apply_asked(&image_name, image.base(), size) };

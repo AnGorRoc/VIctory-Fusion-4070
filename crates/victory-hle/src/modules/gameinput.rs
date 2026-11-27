@@ -68,22 +68,29 @@ const HISTORY: usize = 256;
 const POLL: Duration = Duration::from_millis(8);
 
 /// The keyboard's stand-in gamepad (virtual key, button); README lists it.
-/// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C.
-const FALLBACK_BUTTONS: [(u8, u32); 14] = [
+/// Sticks: W/A/S/D left (or RT/LT in Driving Mode), I/J/K/L or Mouse (F4 / Mouse Capture) right;
+/// triggers Z/C or Right/Left Mouse (and S/W in Driving Mode).
+const FALLBACK_BUTTONS: [(u8, u32); 20] = [
     (0x1B, MENU), // Esc
     (0x09, VIEW), // Tab
     (0x0D, A),    // Enter
+    (0x20, A),    // Space (PC Jump / Run / Accept; Handbrake RB in Driving Mode)
     (0x08, B),    // Backspace
+    (0xA2, B),    // Left Ctrl (PC Crouch / Cancel)
     (b'X', X),
+    (b'R', X),    // R (PC Reload / Action X)
     (b'Y', Y),
-    (0x26, UP), // arrows
+    (b'F', Y),    // F (PC Enter/Exit Vehicle - also toggles Driving Mode)
+    (0x26, UP),   // arrows
     (0x28, DOWN),
     (0x25, LEFT),
     (0x27, RIGHT),
     (b'Q', LEFT_SHOULDER),
     (b'E', RIGHT_SHOULDER),
-    (b'F', LEFT_STICK),
-    (b'H', RIGHT_STICK),
+    (0xA0, LEFT_STICK),  // Left Shift (PC Sprint / L3)
+    (b'H', RIGHT_STICK), // H (R3)
+    (b'V', RIGHT_STICK), // V (PC Look Behind / Stealth / R3)
+    (0x04, RIGHT_STICK), // Middle Mouse Button (R3)
 ];
 
 /// A gamepad reading: triggers 0 to 1, sticks -1 to 1 (up positive).
@@ -162,18 +169,106 @@ fn fallback(keys: &[KeyState]) -> PadState {
             0.0
         }
     };
-    PadState {
-        buttons: FALLBACK_BUTTONS
+    let (mouse_rx, mouse_ry) = pc_mouse_stick();
+    let driving = pc_driving_mode();
+    let kb_rx: f32 = on(b'L') - on(b'J');
+    let kb_ry: f32 = on(b'I') - on(b'K');
+    let right_x = if mouse_rx.abs() > kb_rx.abs() {
+        mouse_rx
+    } else {
+        kb_rx
+    };
+    let right_y = if mouse_ry.abs() > kb_ry.abs() {
+        mouse_ry
+    } else {
+        kb_ry
+    };
+
+    if driving {
+        // Vehicle Driving Mode (toggled automatically on F or manually with CapsLock / F5):
+        // - W: Accelerate (Right Trigger = 1.0)
+        // - S: Brake / Reverse (Left Trigger = 1.0)
+        // - A / D: Steer Left / Right (Left Stick X)
+        // - Space: Handbrake (Right Shoulder / RB)
+        // - Left Shift / Left Ctrl: Lean / Pitch Forward & Back (Left Stick Y)
+        // - E: Horn (Left Stick Click / L3)
+        // - Q / Tab: Radio / Vehicle Weapon (Left Shoulder / LB)
+        // - Left Click: Fire Drive-by Weapon (Left Shoulder / LB or RT)
+        // - Right Click: Aim Drive-by Weapon (Left Trigger / LT)
+        // - F: Exit Vehicle (Y)
+        // - V: Change Camera (VIEW), C / MMB: Look Behind (R3)
+        let mut buttons = 0;
+        for &(vk, bit) in &FALLBACK_BUTTONS {
+            if on(vk) == 0.0 {
+                continue;
+            }
+            match vk {
+                0x20 => buttons |= RIGHT_SHOULDER, // Space -> Handbrake (RB) instead of A
+                b'E' => buttons |= LEFT_STICK,     // E -> Horn (L3)
+                0xA0 | 0xA2 => {}                  // Shift / Ctrl control pitch (Left Stick Y) in vehicles
+                _ => buttons |= bit,
+            }
+        }
+        if on(b'C') != 0.0 {
+            buttons |= RIGHT_STICK; // C -> Look Behind (R3) while driving
+        }
+        if on(0x01) != 0.0 {
+            buttons |= LEFT_SHOULDER; // LMB -> Drive-by fire (LB)
+        }
+        PadState {
+            buttons,
+            left_trigger: on(b'S').max(on(b'Z')).max(on(0x02)),
+            right_trigger: on(b'W').max(on(0x01)),
+            left_x: on(b'D') - on(b'A'),
+            left_y: on(0xA0) - on(0xA2),
+            right_x,
+            right_y,
+        }
+    } else {
+        // On-Foot Mode (Standard PC Shooter + GTA On-Foot):
+        // - W / A / S / D: Move (Left Stick X/Y)
+        // - Left Shift: Sprint (A + L3)
+        // - Space: Jump / Climb (X) + A
+        // - Left Click (or C): Fire / Attack (RT)
+        // - Right Click (or Z): Aim (LT)
+        let mut buttons = FALLBACK_BUTTONS
             .iter()
             .filter(|(vk, _)| on(*vk) != 0.0)
-            .fold(0, |all, (_, bit)| all | bit),
-        left_trigger: on(b'Z'),
-        right_trigger: on(b'C'),
-        left_x: on(b'D') - on(b'A'),
-        left_y: on(b'W') - on(b'S'),
-        right_x: on(b'L') - on(b'J'),
-        right_y: on(b'I') - on(b'K'),
+            .fold(0, |all, (_, bit)| all | bit);
+        if on(0xA0) != 0.0 {
+            // Left Shift also holds A so GTA console tap/hold-A sprinting works alongside L3
+            buttons |= A;
+        }
+        PadState {
+            buttons,
+            left_trigger: (on(b'Z') as f32).max(on(0x02)),
+            right_trigger: (on(b'C') as f32).max(on(0x01)),
+            left_x: on(b'D') - on(b'A'),
+            left_y: on(b'W') - on(b'S'),
+            right_x,
+            right_y,
+        }
     }
+}
+
+#[cfg(windows)]
+fn pc_driving_mode() -> bool {
+    host::driving_mode_enabled()
+}
+
+#[cfg(not(windows))]
+fn pc_driving_mode() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn pc_mouse_stick() -> (f32, f32) {
+    host::poll_mouse_stick()
+}
+
+#[cfg(not(windows))]
+fn pc_mouse_stick() -> (f32, f32) {
+    (0.0, 0.0)
 }
 
 /// Two pads as one: buttons of both, and of each axis and trigger the one
@@ -1300,9 +1395,10 @@ mod host {
             let mut down = scripted();
             if focused() {
                 // Left/right modifier keys only, as devices report them; no
-                // mouse buttons (below 0x08).
-                let held: Vec<u8> = (0x08..=0xFE_u8)
-                    .filter(|vk| !(0x10..=0x12).contains(vk) && !down.contains(vk))
+                // mouse buttons (below 0x08), except when mouse look (F4) is active.
+                let start_vk = if mouse_look_enabled() { 0x01_u8 } else { 0x08_u8 };
+                let held: Vec<u8> = (start_vk..=0xFE_u8)
+                    .filter(|vk| !(0x10..=0x12).contains(vk) && *vk != 0x03 && (*vk >= 0x08 || *vk <= 0x04) && !down.contains(vk))
                     // SAFETY: plain queries.
                     .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
                     .collect();
@@ -1480,6 +1576,167 @@ mod host {
             GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
             process == GetCurrentProcessId()
         }
+    }
+
+    struct MouseLookState {
+        initialized: bool,
+        enabled: bool,
+        driving_mode: bool,
+        f4_was_down: bool,
+        f5_was_down: bool,
+        caps_was_down: bool,
+        f_was_down: bool,
+        smooth_x: f32,
+        smooth_y: f32,
+        last_tick: Option<Instant>,
+        last_mouse_pos: (i64, i64),
+    }
+
+    static MOUSE_LOOK: Mutex<MouseLookState> = Mutex::new(MouseLookState {
+        initialized: false,
+        enabled: false,
+        driving_mode: false,
+        f4_was_down: false,
+        f5_was_down: false,
+        caps_was_down: false,
+        f_was_down: false,
+        smooth_x: 0.0,
+        smooth_y: 0.0,
+        last_tick: None,
+        last_mouse_pos: (0, 0),
+    });
+
+    fn ensure_init(st: &mut MouseLookState) {
+        if !st.initialized {
+            st.initialized = true;
+            // Enable mouse look automatically if VICTORY_MOUSE_CAPTURE=1 (from F1 menu) or VICTORY_MOUSE_LOOK!=0
+            let capture = std::env::var_os("VICTORY_MOUSE_CAPTURE").is_some_and(|v| v == "1");
+            let look = std::env::var_os("VICTORY_MOUSE_LOOK").is_some_and(|v| v == "1");
+            st.enabled = capture || look;
+            st.driving_mode = std::env::var_os("VICTORY_DRIVING_MODE").is_some_and(|v| v == "1");
+        }
+    }
+
+    pub(super) fn mouse_look_enabled() -> bool {
+        let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
+        ensure_init(&mut st);
+        st.enabled
+    }
+
+    pub(super) fn driving_mode_enabled() -> bool {
+        let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
+        ensure_init(&mut st);
+        let is_focused = focused() && !victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        if is_focused {
+            let f5_down = unsafe { GetAsyncKeyState(0x74) } < 0; // VK_F5
+            let caps_down = unsafe { GetAsyncKeyState(0x14) } < 0; // VK_CAPITAL (Caps Lock)
+            let f_down = unsafe { GetAsyncKeyState(b'F' as i32) } < 0; // F (Enter/Exit Vehicle)
+            let auto_f = std::env::var_os("VICTORY_AUTO_DRIVE_F").is_none_or(|v| v != "0");
+
+            let toggled_manual = (f5_down && !st.f5_was_down) || (caps_down && !st.caps_was_down);
+            let toggled_auto = auto_f && f_down && !st.f_was_down;
+
+            if toggled_manual || toggled_auto {
+                st.driving_mode = !st.driving_mode;
+                let reason = if toggled_manual { "CapsLock/F5" } else { "F (Enter/Exit Vehicle)" };
+                tracing::info!(
+                    driving_mode = st.driving_mode,
+                    trigger = reason,
+                    "PC Control Mode switched: {}",
+                    if st.driving_mode {
+                        "VEHICLE DRIVING (W=Accelerate RT, S=Brake/Reverse LT, A/D=Steer, Space=Handbrake RB, E=Horn)"
+                    } else {
+                        "ON-FOOT (WASD=Move, Shift=Sprint, Space=Jump, LMB=Fire, RMB=Aim)"
+                    }
+                );
+            }
+            st.f5_was_down = f5_down;
+            st.caps_was_down = caps_down;
+            st.f_was_down = f_down;
+        }
+        st.driving_mode
+    }
+
+    pub(super) fn poll_mouse_stick() -> (f32, f32) {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, GetForegroundWindow, GetWindowRect, SetCursorPos,
+        };
+
+        let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
+        ensure_init(&mut st);
+        let is_focused = focused() && !victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        let f4_down = is_focused && unsafe { GetAsyncKeyState(0x73) } < 0; // VK_F4
+        if f4_down && !st.f4_was_down {
+            st.enabled = !st.enabled;
+            st.smooth_x = 0.0;
+            st.smooth_y = 0.0;
+            st.last_tick = None;
+            tracing::info!(
+                enabled = st.enabled,
+                "PC Mouse Look + Mouse Triggers toggled (F4)"
+            );
+            if st.enabled {
+                let hwnd = unsafe { GetForegroundWindow() };
+                let mut rect = RECT::default();
+                if unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
+                    let cx = (rect.left + rect.right) / 2;
+                    let cy = (rect.top + rect.bottom) / 2;
+                    unsafe { SetCursorPos(cx, cy) };
+                }
+            }
+        }
+        st.f4_was_down = f4_down;
+
+        if !st.enabled || !is_focused {
+            st.smooth_x = 0.0;
+            st.smooth_y = 0.0;
+            st.last_tick = None;
+            return (0.0, 0.0);
+        }
+
+        let now = Instant::now();
+        let dt = st
+            .last_tick
+            .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+            .unwrap_or(0.008)
+            .clamp(0.001, 0.1);
+        st.last_tick = Some(now);
+
+        let hwnd = unsafe { GetForegroundWindow() };
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return (0.0, 0.0);
+        }
+        let cx = (rect.left + rect.right) / 2;
+        let cy = (rect.top + rect.bottom) / 2;
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) } == 0 {
+            return (0.0, 0.0);
+        }
+        let dx = (pt.x - cx) as f32;
+        let dy = (pt.y - cy) as f32;
+        if dx != 0.0 || dy != 0.0 {
+            unsafe { SetCursorPos(cx, cy) };
+        }
+        let _ = &mut st.last_mouse_pos;
+
+        // Exponential half-life velocity decay (45 ms half-life, adapted from ScarlettPort)
+        // so mouse camera rotation feels natural and smooth even at 8-15 FPS.
+        let sens: f32 = std::env::var("VICTORY_MOUSE_SENS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16.0);
+        let decay = 0.5_f32.powf(dt / 0.045);
+        st.smooth_x = (st.smooth_x * decay + (dx / sens)).clamp(-1.0, 1.0);
+        st.smooth_y = (st.smooth_y * decay + (-dy / sens)).clamp(-1.0, 1.0);
+        if st.smooth_x.abs() < 0.015 {
+            st.smooth_x = 0.0;
+        }
+        if st.smooth_y.abs() < 0.015 {
+            st.smooth_y = 0.0;
+        }
+        (st.smooth_x, st.smooth_y)
     }
 
     #[test]

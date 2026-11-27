@@ -262,9 +262,15 @@ extern "system" fn unregister(_: This, _token: u64, _wait: bool) -> bool {
     true
 }
 
-/// No input device belongs to a user.
-extern "system" fn find_for_device(_: This, _device: *const c_void, _: *mut Handle) -> HRESULT {
-    USER_NOT_FOUND
+/// Associates input devices (gamepads, stand-in pad, keyboard, mouse) with
+/// the offline local user when `VICTORY_USER_DEVICES` is enabled (on by default).
+extern "system" fn find_for_device(_: This, device: *const c_void, out: *mut Handle) -> HRESULT {
+    let bind_all = std::env::var_os("VICTORY_USER_DEVICES").is_none_or(|v| v != "0");
+    if bind_all && !device.is_null() && !out.is_null() {
+        put(out, user())
+    } else {
+        USER_NOT_FOUND
+    }
 }
 
 // Unset slots (no title seen calls them): maximum users, gamer pictures,
