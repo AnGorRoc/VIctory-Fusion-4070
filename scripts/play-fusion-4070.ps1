@@ -61,7 +61,9 @@ if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS']
 $settings = @{
     # 1. Submission & Copy Machinery (Foxhound + Vice-Tay 8-core Ryzen 7 7435HS tuning + vc2 Indirect Merge & Port Constants)
     VICTORY_THIN = '1'; VICTORY_THIN_THREADS = '8'; VICTORY_UNDER_THREADS = '6'; VICTORY_LAND_THREADS = '4'
-    VICTORY_PIPELINE_LOWEST = '0'; VICTORY_PIPELINE_WORKERS = '6'; VICTORY_PIPELINE_SLOW = '0'; VICTORY_MAP_THREADS = '1'
+    # On 8-core Ryzen 7 7435HS, keep 3 pipeline workers at lowest priority with slow-pipeline gating
+    # so shader compilation never steals CPU cores from command-list translation (VICTORY_THIN)
+    VICTORY_PIPELINE_LOWEST = '1'; VICTORY_PIPELINE_WORKERS = '3'; VICTORY_MAP_THREADS = '1'
     VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
     # Avoid stalling the submission thread under the submission lock when the
     # dynamic descriptor pool is exhausted (PR #83); needs VICTORY_RELAY above.
@@ -74,8 +76,8 @@ $settings = @{
     # 2. 16 GB RAM & 8 GB VRAM Protection (Vice-Tay Laptop + Yaekai-3070 + VIctory-NVIDIA Memory Stack)
     VICTORY_WORKING_SET_MB = "$WorkingSetMB"
     # Memory stack (skornuta / VIctory-NVIDIA v2026.11.28): unused texture slots given back,
-    # old allocators trimmed, small buffers packed
-    VICTORY_SLOT_EVICT = '1'; VICTORY_ALLOCATOR_TRIM = '1'; VICTORY_BUDGET_PACK = '1'
+    # old allocators trimmed, small buffers packed, upload pool capped to 256 MB for 16 GB RAM
+    VICTORY_SLOT_EVICT = '1'; VICTORY_ALLOCATOR_TRIM = '1'; VICTORY_BUDGET_PACK = '1'; VICTORY_UPLOAD_POOL_MB = '256'
     # Physical pages in 2 MiB sections instead of one giant section, so
     # Windows' large-page rebuild worker does not stall every map/unmap
     # while walking it (PR #44; measured on an 8 GB Ada mobile GPU).
@@ -107,9 +109,11 @@ $settings = @{
     VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
     VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
 
-    # 5. Lighting, Early Depth, and Skipped Passes (Decal defrag + Heat-haze + NVIDIA dark water tiles)
+    # 5. Lighting, Early Depth, and Skipped Passes (Decal defrag + Heat-haze + Water Tiled Volumetrics + Dead RT passes)
     VICTORY_AMBIENT = '1.0'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
     VICTORY_EARLY_DEPTH = '1'
+    VICTORY_WATER_LIGHT = '0'
+    VICTORY_BVH_NO_HIT = '1'; VICTORY_RT_SKIP_DEAD = '1'
     VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
     VICTORY_PIPELINE_BOOK = '1'
     VICTORY_D3D12_DRED = '0'
