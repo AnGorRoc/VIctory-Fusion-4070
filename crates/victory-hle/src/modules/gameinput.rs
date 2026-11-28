@@ -70,29 +70,29 @@ const HISTORY: usize = 256;
 const POLL: Duration = Duration::from_millis(8);
 
 /// The keyboard's stand-in gamepad (virtual key, button); README lists it.
-/// Sticks: W/A/S/D left (or RT/LT in Driving Mode), I/J/K/L or Mouse (F4 / Mouse Capture) right;
-/// triggers Z/C or Right/Left Mouse (and S/W in Driving Mode).
+/// Sticks: W/A/S/D left (always bound to left stick, plus RT/LT in Driving Mode),
+/// I/J/K/L or Mouse (F8 / Middle Click / F4) right; triggers Right/Left Mouse (and S/W in Driving Mode).
 const FALLBACK_BUTTONS: [(u8, u32); 20] = [
-    (0x1B, MENU), // Esc
-    (0x09, LEFT_SHOULDER), // Tab (LB - Weapon Wheel)
-    (0x0D, A),    // Enter
-    (0x20, X),    // Space (PC Jump / Vault X)
-    (0x08, B),    // Backspace
-    (0xA2, LEFT_STICK), // Left Ctrl (PC Stealth / Crouch L3)
+    (0x1B, MENU),           // Esc -> Menu / Pausa
+    (0x09, LEFT_SHOULDER),  // Tab -> LB (Weapon Wheel / Radio)
+    (0x0D, A),              // Enter -> Confirmar (A)
+    (0x20, A),              // Space -> Jump (A on foot, RB handbrake in Driving Mode)
+    (0x08, B),              // Backspace -> Volver (B)
+    (0x43, B),              // C -> Agacharse / Volver (B)
     (b'X', X),
-    (b'R', B),    // R (PC Reload / Action B)
+    (b'R', X),              // R -> Recargar / Soltar (X)
     (b'Y', Y),
-    (b'F', Y),    // F (PC Enter/Exit Vehicle)
-    (0x26, UP),   // arrows
+    (b'F', Y),              // F -> Subir / Bajar del vehiculo (Y)
+    (0x26, UP),             // Flechas -> Cruceta (D-Pad)
     (0x28, DOWN),
     (0x25, LEFT),
     (0x27, RIGHT),
-    (b'Q', RIGHT_SHOULDER), // Q (RB - Take Cover)
-    (b'E', RIGHT), // E (Context / Talk)
-    (0xA0, A),    // Left Shift (PC Sprint A)
-    (b'H', RIGHT_STICK), // H (R3)
-    (b'V', VIEW), // V (PC Camera View)
-    (0x04, RIGHT_STICK), // Middle Mouse Button (R3)
+    (b'Q', LEFT_SHOULDER),  // Q -> LB (Rueda de Armas / Radio)
+    (b'E', RIGHT_SHOULDER), // E -> RB (Cubrirse / Freno de Mano)
+    (0xA0, LEFT_STICK),     // Left Shift -> L3 (Sprint a pie / Bocina en auto)
+    (0xA2, B),              // Left Ctrl -> B (Agacharse)
+    (b'V', RIGHT_STICK),    // V -> R3 (Mirar atras)
+    (b'H', RIGHT_STICK),    // H -> R3
 ];
 
 /// A gamepad reading: triggers 0 to 1, sticks -1 to 1 (up positive).
@@ -155,6 +155,10 @@ fn apply_mouse_sample(
 /// Host input, or a fake in tests.
 trait Source: Send {
     fn mouse(&mut self) -> Option<MouseState> { None }
+    /// Host mouse mapped to right stick + triggers when mouse-look capture is on.
+    fn mouse_pad(&mut self) -> PadState {
+        PadState::default()
+    }
     /// The pad in host slot `slot`, `None` when the slot is empty.
     fn pad(&mut self, slot: usize) -> Option<PadState>;
     /// Keys held down; none while the title's window lacks focus.
@@ -163,8 +167,39 @@ trait Source: Send {
     fn rumble(&mut self, slot: usize, low: u16, high: u16);
 }
 
+/// Maps relative mouse motion (`dx`, `dy` pixels in one 8 ms poll) into
+/// gamepad right-stick deflection with smoothing and GTA 6 deadzone lift (`0.14`).
+#[cfg(any(windows, test))]
+fn mouse_camera_stick(prev: (f32, f32), dx: i32, dy: i32, sens: f32) -> ((f32, f32), (f32, f32)) {
+    let raw_x = (dx as f32 * 0.065 * sens).clamp(-1.0, 1.0);
+    let raw_y = (-dy as f32 * 0.065 * sens).clamp(-1.0, 1.0);
+    let mut sx = prev.0 * 0.45 + raw_x * 0.55;
+    let mut sy = prev.1 * 0.45 + raw_y * 0.55;
+    if sx.abs() < 0.01 {
+        sx = 0.0;
+    }
+    if sy.abs() < 0.01 {
+        sy = 0.0;
+    }
+    let lift = |v: f32| {
+        if v == 0.0 {
+            0.0
+        } else {
+            v.signum() * (0.14 + 0.86 * v.abs()).min(1.0)
+        }
+    };
+    ((sx, sy), (lift(sx), lift(sy)))
+}
+
 #[cfg(any(windows, test))]
 fn fallback(keys: &[KeyState]) -> PadState {
+    use std::sync::atomic::AtomicBool;
+    #[cfg(windows)]
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+
+    static G_FLIP: AtomicBool = AtomicBool::new(false);
+    static G_HELD: AtomicBool = AtomicBool::new(false);
+
     let cfg = controls::get();
     let is_key_down = |vk: u8| -> bool {
         keys.iter().any(|k| {
@@ -193,34 +228,53 @@ fn fallback(keys: &[KeyState]) -> PadState {
             0.0
         }
     };
-    let (mouse_rx, mouse_ry) = pc_mouse_stick();
-    let driving = pc_driving_mode();
-    let kb_rx: f32 = on(b'L') - on(b'J');
-    let kb_ry: f32 = on(b'I') - on(b'K');
-    let right_x = if mouse_rx.abs() > kb_rx.abs() {
-        mouse_rx
-    } else {
-        kb_rx
-    };
-    let right_y = if mouse_ry.abs() > kb_ry.abs() {
-        mouse_ry
-    } else {
-        kb_ry
-    };
+
+    // G (or F5) allows toggling the mode even without Caps Lock; Caps Lock LED state (VK_CAPITAL = 0x14)
+    // directly toggles between On-Foot (LED off) and Car Mode (LED on).
+    let g_down = is_key_down(b'G') || is_key_down(0x74);
+    let g_was = G_HELD.swap(g_down, Ordering::Relaxed);
+    if g_down && !g_was {
+        let next = !G_FLIP.load(Ordering::Relaxed);
+        G_FLIP.store(next, Ordering::Relaxed);
+    }
+
+    #[cfg(windows)]
+    let caps_on = (unsafe { GetKeyState(0x14) } & 1) != 0;
+    #[cfg(not(windows))]
+    let caps_on = is_key_down(0x14);
+
+    let driving = caps_on ^ G_FLIP.load(Ordering::Relaxed) ^ pc_driving_mode();
+    let prev = victory_gpu::DRIVING_MODE.swap(driving, Ordering::Relaxed);
+    if prev != driving {
+        tracing::info!(driving_mode = driving, "WASD mode changed (Caps Lock / G / F5)");
+    }
+
+    let right_x: f32 = on(b'L') - on(b'J');
+    let right_y: f32 = on(b'I') - on(b'K');
+
+    // W/A/S/D ALWAYS drives the Left Stick (left_x, left_y) so the character can NEVER get stuck
+    // unable to walk on foot (vc2 permanent WASD left-stick architecture).
+    let left_x = on(cfg.move_right) - on(cfg.move_left);
+    let left_y = on(cfg.move_forward) - on(cfg.move_backward);
 
     if driving {
-        // Vehicle Driving Mode (configured via victory-controls.ini or toggled with F / CapsLock / F5)
+        // Vehicle Driving Mode (toggled with Caps Lock LED, G, or F5):
+        // - W/A/S/D stays bound to Left Stick AND W presses RT (accelerate), S presses LT (brake/reverse).
+        // - Space is Handbrake (RB) instead of A (Enter still presses A for menus).
         let mut buttons = 0;
-        if on(cfg.drive_handbrake) > 0.0 { buttons |= RIGHT_SHOULDER; }
-        if on(cfg.drive_exit_vehicle) > 0.0 { buttons |= Y; }
-        if on(cfg.drive_horn) > 0.0 { buttons |= LEFT_STICK; }
-        if on(cfg.drive_radio) > 0.0 { buttons |= LEFT_SHOULDER; }
-        if on(cfg.drive_fire) > 0.0 { buttons |= LEFT_SHOULDER; }
-        if on(cfg.drive_look_behind) > 0.0 || on(0x04) > 0.0 { buttons |= RIGHT_STICK; }
+        if on(cfg.drive_handbrake) > 0.0 && on(cfg.accept) == 0.0 {
+            buttons |= RIGHT_SHOULDER;
+        }
+        if on(cfg.drive_exit_vehicle) > 0.0 || on(b'Y') > 0.0 { buttons |= Y; }
+        if on(cfg.drive_horn) > 0.0 || on(cfg.sprint) > 0.0 { buttons |= LEFT_STICK; }
+        if on(cfg.drive_radio) > 0.0 || on(b'Q') > 0.0 { buttons |= LEFT_SHOULDER; }
+        if on(cfg.action) > 0.0 { buttons |= RIGHT_SHOULDER; }
+        if on(cfg.drive_look_behind) > 0.0 || on(b'V') > 0.0 || on(b'H') > 0.0 { buttons |= RIGHT_STICK; }
         if on(cfg.change_camera) > 0.0 { buttons |= VIEW; }
         if on(cfg.pause_menu) > 0.0 { buttons |= MENU; }
         if on(cfg.accept) > 0.0 { buttons |= A; }
-        if on(cfg.cancel) > 0.0 { buttons |= B; }
+        if on(cfg.cancel) > 0.0 || on(b'C') > 0.0 || on(cfg.crouch) > 0.0 { buttons |= B; }
+        if on(cfg.reload) > 0.0 || on(b'X') > 0.0 { buttons |= X; }
         if on(cfg.dpad_up) > 0.0 { buttons |= UP; }
         if on(cfg.dpad_down) > 0.0 { buttons |= DOWN; }
         if on(cfg.dpad_left) > 0.0 { buttons |= LEFT; }
@@ -230,29 +284,28 @@ fn fallback(keys: &[KeyState]) -> PadState {
             buttons,
             left_trigger: on(cfg.drive_brake).max(on(cfg.drive_aim)).max(on(0x02)),
             right_trigger: on(cfg.drive_accelerate).max(on(0x01)),
-            left_x: on(cfg.drive_steer_right) - on(cfg.drive_steer_left),
-            left_y: on(cfg.drive_pitch_up) - on(cfg.drive_pitch_down),
+            left_x,
+            left_y,
             right_x,
             right_y,
         }
     } else {
-        // On-Foot Mode (configured via victory-controls.ini)
+        // On-Foot Mode (configured via victory-controls.ini, with vc2 compatibility):
+        // - Space -> Jump (cfg.jump_button = A)
+        // - Shift -> Sprint (cfg.sprint_button = L3)
+        // - Ctrl / C -> Crouch (cfg.crouch_button = B)
+        // - W/A/S/D only moves Left Stick, never triggers RT/LT!
         let mut buttons = 0;
-        // Sprint: Shift -> A (in GTA console layout, A is Sprint!)
         if on(cfg.sprint) > 0.0 { buttons |= cfg.sprint_button; }
-        // Jump: Space -> X (in GTA console layout, X is Jump / Vault!)
         if on(cfg.jump) > 0.0 { buttons |= cfg.jump_button; }
-        // Crouch: Ctrl -> L3 (in GTA console layout, L3 is Stealth / Crouch!)
-        if on(cfg.crouch) > 0.0 { buttons |= cfg.crouch_button; }
-        if on(cfg.enter_vehicle) > 0.0 { buttons |= Y; }
-        // Reload / Melee: R -> B
+        if on(cfg.crouch) > 0.0 || on(b'C') > 0.0 { buttons |= cfg.crouch_button; }
+        if on(cfg.enter_vehicle) > 0.0 || on(b'Y') > 0.0 { buttons |= Y; }
         if on(cfg.reload) > 0.0 { buttons |= B; }
-        // Cover: Q -> RB (in GTA console layout, RB is Take Cover!)
+        if on(b'X') > 0.0 { buttons |= X; }
         if on(cfg.cover) > 0.0 { buttons |= RIGHT_SHOULDER; }
         if on(cfg.action) > 0.0 { buttons |= RIGHT; }
-        // Weapon Wheel: Tab -> LB (in GTA console layout, LB is Weapon Wheel!)
         if on(cfg.weapon_wheel) > 0.0 { buttons |= LEFT_SHOULDER; }
-        if on(cfg.look_behind) > 0.0 || on(0x04) > 0.0 { buttons |= RIGHT_STICK; }
+        if on(cfg.look_behind) > 0.0 || on(b'H') > 0.0 { buttons |= RIGHT_STICK; }
         if on(cfg.change_camera) > 0.0 { buttons |= VIEW; }
         if on(cfg.pause_menu) > 0.0 { buttons |= MENU; }
         if on(cfg.accept) > 0.0 { buttons |= A; }
@@ -264,12 +317,10 @@ fn fallback(keys: &[KeyState]) -> PadState {
 
         PadState {
             buttons,
-            // On foot: aim is RMB or Z; Down Arrow is fallback reverse in vehicle
-            left_trigger: on(cfg.aim).max(on(b'Z')).max(on(0x28)).max(on(0x02)),
-            // On foot: fire is LMB or C; Up Arrow is fallback gas in vehicle
-            right_trigger: on(cfg.fire).max(on(b'C')).max(on(0x26)).max(on(0x01)),
-            left_x: on(cfg.move_right) - on(cfg.move_left),
-            left_y: on(cfg.move_forward) - on(cfg.move_backward),
+            left_trigger: on(cfg.aim).max(on(0x02)),
+            right_trigger: on(cfg.fire).max(on(0x01)),
+            left_x,
+            left_y,
             right_x,
             right_y,
         }
@@ -289,16 +340,6 @@ fn pc_driving_mode() -> bool {
 #[cfg(not(windows))]
 fn pc_driving_mode() -> bool {
     false
-}
-
-#[cfg(windows)]
-fn pc_mouse_stick() -> (f32, f32) {
-    host::poll_mouse_stick()
-}
-
-#[cfg(not(windows))]
-fn pc_mouse_stick() -> (f32, f32) {
-    (0.0, 0.0)
 }
 
 /// Two pads as one: buttons of both, and of each axis and trigger the one
@@ -597,12 +638,12 @@ impl Hub {
 
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
-        let (pads, keys, mouse) = {
+        let (pads, keys, mouse, mouse_pad) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            (pads, source.keys(), source.mouse())
+            (pads, source.keys(), source.mouse(), source.mouse_pad())
         };
-        let events = self.state().poll(&self.devices, self.one_pad, pads, keys, mouse);
+        let events = self.state().poll(&self.devices, self.one_pad, pads, keys, mouse, mouse_pad);
         self.deliver(events);
     }
 
@@ -649,12 +690,14 @@ impl State {
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
         mouse: Option<MouseState>,
+        mouse_pad: PadState,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
         self.update(devices, MOUSE, mouse.map(Value::Mouse), now, &mut events);
+        let stand_in = merged(fallback(&keys), mouse_pad);
         if one_pad {
-            let pad = pads.into_iter().flatten().fold(fallback(&keys), merged);
+            let pad = pads.into_iter().flatten().fold(stand_in, merged);
             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
             self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
             return events;
@@ -663,7 +706,7 @@ impl State {
         for (slot, pad) in pads.into_iter().enumerate() {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        let fallback = (!any_pad).then(|| Value::Pad(fallback(&keys)));
+        let fallback = (!any_pad).then(|| Value::Pad(stand_in));
         self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
@@ -1297,9 +1340,12 @@ pub(crate) fn module() -> HleModule {
 mod host {
     use std::time::{Duration, Instant};
 
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_F4, VK_F8, VK_LBUTTON, VK_MBUTTON,
+        VK_RBUTTON,
     };
     use windows_sys::Win32::UI::Input::XboxController::{
         XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
@@ -1310,7 +1356,7 @@ mod host {
         XInputSetState,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId,
+        GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, SetCursorPos,
     };
 
     use super::*;
@@ -1359,6 +1405,10 @@ mod host {
         /// The input snapshot for this poll and the HID connection owning each slot.
         pads: [Option<PadState>; PADS],
         hid_slots: [Option<u64>; PADS],
+        camera_initialized: bool,
+        camera_captured: bool,
+        toggle_held: bool,
+        camera_stick: (f32, f32),
     }
 
     impl Host {
@@ -1389,6 +1439,112 @@ mod host {
                     .fold(0, |bits, (i, vk)| bits | ((unsafe { GetAsyncKeyState(vk) } < 0) as u32) << i)
             };
             Some(super::apply_mouse_sample(&mut self.mouse, delta, buttons, menu_open))
+        }
+
+        fn mouse_pad(&mut self) -> PadState {
+            static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+                std::env::var_os("VICTORY_MOUSE_CAMERA").is_none_or(|v| v != "0")
+                    && std::env::var_os("VICTORY_MOUSE_LOOK").is_none_or(|v| v != "0")
+            });
+            static AUTO_LOCK: LazyLock<bool> = LazyLock::new(|| {
+                std::env::var_os("VICTORY_MOUSE_AUTO").is_none_or(|v| v != "0")
+            });
+            if !*ENABLED {
+                return PadState::default();
+            }
+            if victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+                self.camera_stick = (0.0, 0.0);
+                return PadState::default();
+            }
+            if !self.camera_initialized {
+                self.camera_initialized = true;
+                self.camera_captured = *AUTO_LOCK;
+            }
+            let Some(window) = focused_window() else {
+                self.toggle_held = false;
+                self.camera_stick = (0.0, 0.0);
+                return PadState::default();
+            };
+            // F8, F4, or middle mouse button toggles cursor-locked mouse camera.
+            let toggle_down = unsafe {
+                GetAsyncKeyState(i32::from(VK_F8)) < 0
+                    || GetAsyncKeyState(i32::from(VK_F4)) < 0
+                    || GetAsyncKeyState(i32::from(VK_MBUTTON)) < 0
+            };
+            if toggle_down && !self.toggle_held {
+                self.camera_captured = !self.camera_captured;
+                self.camera_stick = (0.0, 0.0);
+                tracing::info!(
+                    captured = self.camera_captured,
+                    "mouse camera to right stick toggled (F8 / F4 / Middle Click)"
+                );
+                if self.camera_captured {
+                    let mut rect = RECT::default();
+                    if unsafe { GetClientRect(window, &mut rect) } != 0 {
+                        let mut center = POINT { x: rect.right / 2, y: rect.bottom / 2 };
+                        if unsafe { ClientToScreen(window, &mut center) } != 0 {
+                            unsafe { SetCursorPos(center.x, center.y) };
+                        }
+                    }
+                    self.toggle_held = true;
+                    return PadState::default();
+                }
+            }
+            self.toggle_held = toggle_down;
+            let lmb = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0;
+            let rmb = unsafe { GetAsyncKeyState(i32::from(VK_RBUTTON)) } < 0;
+            let left_trigger = if rmb { 1.0 } else { 0.0 };
+            let right_trigger = if lmb { 1.0 } else { 0.0 };
+            if !self.camera_captured {
+                self.camera_stick = (0.0, 0.0);
+                return PadState {
+                    left_trigger,
+                    right_trigger,
+                    ..Default::default()
+                };
+            }
+            let (mut point, mut rect) = (POINT::default(), RECT::default());
+            let ok = unsafe {
+                GetForegroundWindow() == window
+                    && GetClientRect(window, &mut rect) != 0
+                    && GetCursorPos(&mut point) != 0
+            };
+            if !ok || rect.right <= 0 || rect.bottom <= 0 {
+                self.camera_stick = (0.0, 0.0);
+                return PadState {
+                    left_trigger,
+                    right_trigger,
+                    ..Default::default()
+                };
+            }
+            let mut center = POINT { x: rect.right / 2, y: rect.bottom / 2 };
+            if unsafe { ClientToScreen(window, &mut center) } == 0 {
+                return PadState {
+                    left_trigger,
+                    right_trigger,
+                    ..Default::default()
+                };
+            }
+            let dx = point.x - center.x;
+            let dy = point.y - center.y;
+            if dx != 0 || dy != 0 {
+                unsafe { SetCursorPos(center.x, center.y) };
+            }
+            let sens = std::env::var("VICTORY_MOUSE_SENS")
+                .ok()
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or_else(|| controls::get().mouse_sens);
+            let (next_state, (right_x, right_y)) =
+                mouse_camera_stick(self.camera_stick, dx, dy, sens);
+            self.camera_stick = next_state;
+            PadState {
+                left_trigger,
+                right_trigger,
+                right_x,
+                right_y,
+                ..Default::default()
+            }
         }
         fn pad(&mut self, slot: usize) -> Option<PadState> {
             // XInput first; HID PS5 pads take the slots XInput leaves free (`VICTORY_DUALSENSE`: 0 off, 1 both).
@@ -1424,11 +1580,9 @@ mod host {
             }
             let mut down = scripted();
             if focused() {
-                // Left/right modifier keys only, as devices report them; no
-                // mouse buttons (below 0x08), except when mouse look (F4) is active.
-                let start_vk = if mouse_look_enabled() { 0x01_u8 } else { 0x08_u8 };
-                let held: Vec<u8> = (start_vk..=0xFE_u8)
-                    .filter(|vk| !(0x10..=0x12).contains(vk) && *vk != 0x03 && (*vk >= 0x08 || *vk <= 0x04) && !down.contains(vk))
+                // Left/right modifier keys only, as devices report them.
+                let held: Vec<u8> = (0x08_u8..=0xFE_u8)
+                    .filter(|vk| !(0x10..=0x12).contains(vk) && !down.contains(vk))
                     // SAFETY: plain queries.
                     .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
                     .collect();
@@ -1600,169 +1754,48 @@ mod host {
 
     /// The foreground window is one of ours (the title's or our fallback).
     fn focused() -> bool {
+        focused_window().is_some()
+    }
+
+    fn focused_window() -> Option<HWND> {
         let mut process = 0;
         // SAFETY: plain queries; a null window gives process 0.
         unsafe {
-            GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
-            process == GetCurrentProcessId()
+            let window = GetForegroundWindow();
+            GetWindowThreadProcessId(window, &mut process);
+            (process == GetCurrentProcessId()).then_some(window)
         }
     }
 
-    struct MouseLookState {
+    struct DriveToggleState {
         initialized: bool,
-        enabled: bool,
         driving_mode: bool,
-        f4_was_down: bool,
-        f5_was_down: bool,
         f_was_down: bool,
-        smooth_x: f32,
-        smooth_y: f32,
-        last_tick: Option<Instant>,
-        last_mouse_pos: (i64, i64),
     }
 
-    static MOUSE_LOOK: Mutex<MouseLookState> = Mutex::new(MouseLookState {
+    static DRIVE_TOGGLE: Mutex<DriveToggleState> = Mutex::new(DriveToggleState {
         initialized: false,
-        enabled: false,
         driving_mode: false,
-        f4_was_down: false,
-        f5_was_down: false,
         f_was_down: false,
-        smooth_x: 0.0,
-        smooth_y: 0.0,
-        last_tick: None,
-        last_mouse_pos: (0, 0),
     });
 
-    fn ensure_init(st: &mut MouseLookState) {
+    pub(super) fn driving_mode_enabled() -> bool {
+        let mut st = DRIVE_TOGGLE.lock().unwrap_or_else(PoisonError::into_inner);
         if !st.initialized {
             st.initialized = true;
-            // Enable mouse look automatically if VICTORY_MOUSE_CAPTURE=1 (from F1 menu) or VICTORY_MOUSE_LOOK!=0
-            let capture = std::env::var_os("VICTORY_MOUSE_CAPTURE").is_some_and(|v| v == "1");
-            let look = std::env::var_os("VICTORY_MOUSE_LOOK").is_some_and(|v| v == "1");
-            st.enabled = capture || look;
-            st.driving_mode = std::env::var_os("VICTORY_DRIVING_MODE").is_some_and(|v| v == "1");
+            st.driving_mode = std::env::var_os("VICTORY_DRIVING_MODE").is_some_and(|v| v == "1")
+                || std::env::var_os("VICTORY_DRIVE_MODE").is_some_and(|v| v == "1");
         }
-    }
-
-    pub(super) fn mouse_look_enabled() -> bool {
-        let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
-        ensure_init(&mut st);
-        st.enabled
-    }
-
-    pub(super) fn driving_mode_enabled() -> bool {
         let is_focused = focused() && !victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
-        if !is_focused {
-            return false;
-        }
-
-        let cfg = controls::get();
-        // Hardware Caps Lock toggle state (LED indicator on keyboard):
-        let caps_on = unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x14) & 1) != 0 };
-
-        let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
-        ensure_init(&mut st);
-
-        let f5_down = unsafe { GetAsyncKeyState(0x74) } < 0; // VK_F5
-        if f5_down && !st.f5_was_down {
-            st.driving_mode = !st.driving_mode;
-            tracing::info!(driving_mode = st.driving_mode, "F5 toggled driving mode");
-        }
-        st.f5_was_down = f5_down;
-
-        if cfg.auto_drive_toggle {
-            let f_down = unsafe { GetAsyncKeyState(b'F' as i32) } < 0; // F (Enter/Exit Vehicle)
+        if is_focused && controls::get().auto_drive_toggle {
+            let f_down = unsafe { GetAsyncKeyState(b'F' as i32) } < 0;
             if f_down && !st.f_was_down {
                 st.driving_mode = !st.driving_mode;
                 tracing::info!(driving_mode = st.driving_mode, "F auto-toggled driving mode");
             }
             st.f_was_down = f_down;
         }
-
-        caps_on || st.driving_mode
-    }
-
-    pub(super) fn poll_mouse_stick() -> (f32, f32) {
-        use windows_sys::Win32::Foundation::{POINT, RECT};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, GetForegroundWindow, GetWindowRect, SetCursorPos,
-        };
-
-        let mut st = MOUSE_LOOK.lock().unwrap_or_else(PoisonError::into_inner);
-        ensure_init(&mut st);
-        let is_focused = focused() && !victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
-        let f4_down = is_focused && unsafe { GetAsyncKeyState(0x73) } < 0; // VK_F4
-        if f4_down && !st.f4_was_down {
-            st.enabled = !st.enabled;
-            st.smooth_x = 0.0;
-            st.smooth_y = 0.0;
-            st.last_tick = None;
-            tracing::info!(
-                enabled = st.enabled,
-                "PC Mouse Look + Mouse Triggers toggled (F4)"
-            );
-            if st.enabled {
-                let hwnd = unsafe { GetForegroundWindow() };
-                let mut rect = RECT::default();
-                if unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
-                    let cx = (rect.left + rect.right) / 2;
-                    let cy = (rect.top + rect.bottom) / 2;
-                    unsafe { SetCursorPos(cx, cy) };
-                }
-            }
-        }
-        st.f4_was_down = f4_down;
-
-        if !st.enabled || !is_focused {
-            st.smooth_x = 0.0;
-            st.smooth_y = 0.0;
-            st.last_tick = None;
-            return (0.0, 0.0);
-        }
-
-        let now = Instant::now();
-        let dt = st
-            .last_tick
-            .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
-            .unwrap_or(0.008)
-            .clamp(0.001, 0.1);
-        st.last_tick = Some(now);
-
-        let hwnd = unsafe { GetForegroundWindow() };
-        let mut rect = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
-            return (0.0, 0.0);
-        }
-        let cx = (rect.left + rect.right) / 2;
-        let cy = (rect.top + rect.bottom) / 2;
-        let mut pt = POINT::default();
-        if unsafe { GetCursorPos(&mut pt) } == 0 {
-            return (0.0, 0.0);
-        }
-        let dx = (pt.x - cx) as f32;
-        let dy = (pt.y - cy) as f32;
-        if dx != 0.0 || dy != 0.0 {
-            unsafe { SetCursorPos(cx, cy) };
-        }
-        let _ = &mut st.last_mouse_pos;
-
-        // Exponential half-life velocity decay (45 ms half-life, adapted from ScarlettPort)
-        // so mouse camera rotation feels natural and smooth even at 8-15 FPS.
-        let sens: f32 = std::env::var("VICTORY_MOUSE_SENS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or_else(|| controls::get().mouse_sens);
-        let decay = 0.5_f32.powf(dt / 0.045);
-        st.smooth_x = (st.smooth_x * decay + (dx / sens)).clamp(-1.0, 1.0);
-        st.smooth_y = (st.smooth_y * decay + (-dy / sens)).clamp(-1.0, 1.0);
-        if st.smooth_x.abs() < 0.015 {
-            st.smooth_x = 0.0;
-        }
-        if st.smooth_y.abs() < 0.015 {
-            st.smooth_y = 0.0;
-        }
-        (st.smooth_x, st.smooth_y)
+        st.driving_mode
     }
 
     #[test]
@@ -2074,10 +2107,9 @@ mod tests {
         assert_eq!(
             pad(r),
             PadState {
-                buttons: A,
+                buttons: A | B,
                 left_y: 1.0,
                 right_x: 1.0,
-                right_trigger: 1.0,
                 ..Default::default()
             }
         );

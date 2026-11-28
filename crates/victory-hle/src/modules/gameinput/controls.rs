@@ -109,8 +109,8 @@ impl Default for ControlsConfig {
             drive_fire: 0x01,       // LMB -> Fire driveby (LB)
 
             // General:
-            mouse_sens: 16.0,
-            auto_drive_toggle: false, // Default false: Caps Lock toggle is used, eliminating accidental F desyncs!
+            mouse_sens: 1.0,
+            auto_drive_toggle: false, // Default false: Caps Lock / G toggle is used, eliminating accidental F desyncs!
         }
     }
 }
@@ -274,7 +274,7 @@ impl ControlsConfig {
                 "drive_aim" => if let Some(vk) = parse_vk(val) { cfg.drive_aim = vk; },
                 "drive_fire" => if let Some(vk) = parse_vk(val) { cfg.drive_fire = vk; },
 
-                "mouse_sens" => if let Ok(s) = val.parse::<f32>() { cfg.mouse_sens = s.clamp(1.0, 100.0); },
+                "mouse_sens" => if let Ok(s) = val.parse::<f32>() { cfg.mouse_sens = s.clamp(0.05, 100.0); },
                 "auto_drive_toggle" => cfg.auto_drive_toggle = val != "0" && val.to_ascii_lowercase() != "false",
                 _ => {}
             }

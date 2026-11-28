@@ -46,6 +46,10 @@ mod host;
 /// The F1 settings menu is shown (`host/menu.rs`): the title gets no keyboard meanwhile
 /// (read by the input module).
 pub static SETTINGS_MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether WASD is currently in Vehicle Driving Mode (`true`: W/S -> RT/LT accelerate/brake,
+/// Space -> RB handbrake while keeping left stick active) or On-Foot Mode (`false`: W/S -> left stick Y,
+/// Space -> A jump, Shift -> L3 sprint).
+pub static DRIVING_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(windows)]
 mod indirect;
 #[cfg(windows)]
