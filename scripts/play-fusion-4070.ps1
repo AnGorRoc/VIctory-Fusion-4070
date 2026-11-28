@@ -59,7 +59,7 @@ if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
 if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS'] -ge 1 -and [int]$menu['VICTORY_MENU_FPS'] -le 1000) { $fpsWanted = [int]$menu['VICTORY_MENU_FPS'] }
 
 $settings = @{
-    # 1. Submission & Copy Machinery (Foxhound + Vice-Tay 8-core Ryzen 7 7435HS tuning)
+    # 1. Submission & Copy Machinery (Foxhound + Vice-Tay 8-core Ryzen 7 7435HS tuning + vc2 Indirect Merge & Port Constants)
     VICTORY_THIN = '1'; VICTORY_THIN_THREADS = '8'; VICTORY_UNDER_THREADS = '6'; VICTORY_LAND_THREADS = '4'
     VICTORY_PIPELINE_WORKERS = '3'; VICTORY_MAP_THREADS = '1'
     VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
@@ -68,9 +68,10 @@ $settings = @{
     VICTORY_DYNAMIC_WAIT = '1'
     VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'; VICTORY_CARD_AWAKE = '1'
     VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
+    VICTORY_INDIRECT_MERGE = '1'; VICTORY_PORT_CONSTANTS = '1'
     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_PLACED_ORDER = '1'
 
-    # 2. 16 GB RAM & 8 GB VRAM Protection (Vice-Tay Laptop + Yaekai-3070 Fusion)
+    # 2. 16 GB RAM & 8 GB VRAM Protection (Vice-Tay Laptop + Yaekai-3070 + vc2 Target Room Settle Fusion)
     VICTORY_WORKING_SET_MB = "$WorkingSetMB"
     # Physical pages in 2 MiB sections instead of one giant section, so
     # Windows' large-page rebuild worker does not stall every map/unmap
@@ -85,7 +86,11 @@ $settings = @{
     VICTORY_REFRESH_AHEAD = '1'; VICTORY_REFRESH_FRONT = '1'; VICTORY_ASK_EARLY = '1'
     VICTORY_COPY_BESIDE = '1'; VICTORY_STORE_BESIDE = '1'
     VICTORY_CARD_BUFFERS_MB = '768'; VICTORY_CARD_WINDOWS_MB = '768'
+    VICTORY_CARD_ROOM_FOR_TARGETS_MB = '1280'; VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS = '3000'
     VICTORY_WINDOWS_BAR_MB = '2048'; VICTORY_WINDOW_KB = '64'; VICTORY_WINDOW_TAILS = '1'
+
+    # 2b. PC Keyboard + Mouse Camera Compatibility (vc2)
+    VICTORY_MOUSE_CAMERA = '1'; VICTORY_MOUSE_AUTO = '1'; VICTORY_MOUSE_SENS = '1.0'
 
     # 3. Shader writes into big write-combined copies stay on the card (-5 ms/frame)
     VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
