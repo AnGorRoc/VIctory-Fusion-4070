@@ -82,7 +82,8 @@ $settings = @{
     # Windows' large-page rebuild worker does not stall every map/unmap
     # while walking it (PR #44; measured on an 8 GB Ada mobile GPU).
     VICTORY_SECTION_MB = '2'
-    VICTORY_DSTORAGE_IO = 'direct'
+    # DirectStorage I/O mode: 'handles' for network/iSCSI storage (avoids unbuffered TCP/IP stalls)
+    VICTORY_DSTORAGE_IO = 'handles'
     VICTORY_NO_WATCHDOG = '1'
     VICTORY_TEXTURE_MIP_DROP = "$MipDrop"
     VICTORY_GPU_BACK_MAX_KB = '512'
@@ -101,9 +102,10 @@ $settings = @{
     VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
     VICTORY_SOFT_VIEWS = 'copies'
 
-    # 4. Textures & Descriptor Heaps
-    VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
-    VICTORY_TEXTURE_STAGE_MS = '8'; VICTORY_LEVELS_ON_DEMAND = '0'
+    # 4. Textures & Descriptor Heaps (GPU detiling + catchup streaming for vehicle movement)
+    VICTORY_GPU_DETILE = '1'
+    VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '1'
+    VICTORY_TEXTURE_STAGE_MS = '16'; VICTORY_LEVELS_ON_DEMAND = '0'
     VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
     VICTORY_QUEUE_HOST_TEXTURES = '0'
     VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
