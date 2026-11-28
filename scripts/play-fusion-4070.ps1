@@ -61,7 +61,7 @@ if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS']
 $settings = @{
     # 1. Submission & Copy Machinery (Foxhound + Vice-Tay 8-core Ryzen 7 7435HS tuning + vc2 Indirect Merge & Port Constants)
     VICTORY_THIN = '1'; VICTORY_THIN_THREADS = '8'; VICTORY_UNDER_THREADS = '6'; VICTORY_LAND_THREADS = '4'
-    VICTORY_PIPELINE_WORKERS = '3'; VICTORY_MAP_THREADS = '1'
+    VICTORY_PIPELINE_LOWEST = '0'; VICTORY_PIPELINE_WORKERS = '6'; VICTORY_PIPELINE_SLOW = '0'; VICTORY_MAP_THREADS = '1'
     VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
     # Avoid stalling the submission thread under the submission lock when the
     # dynamic descriptor pool is exhausted (PR #83); needs VICTORY_RELAY above.
@@ -71,8 +71,11 @@ $settings = @{
     VICTORY_INDIRECT_MERGE = '1'; VICTORY_PORT_CONSTANTS = '1'
     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_PLACED_ORDER = '1'
 
-    # 2. 16 GB RAM & 8 GB VRAM Protection (Vice-Tay Laptop + Yaekai-3070 + vc2 Target Room Settle Fusion)
+    # 2. 16 GB RAM & 8 GB VRAM Protection (Vice-Tay Laptop + Yaekai-3070 + VIctory-NVIDIA Memory Stack)
     VICTORY_WORKING_SET_MB = "$WorkingSetMB"
+    # Memory stack (skornuta / VIctory-NVIDIA v2026.11.28): unused texture slots given back,
+    # old allocators trimmed, small buffers packed
+    VICTORY_SLOT_EVICT = '1'; VICTORY_ALLOCATOR_TRIM = '1'; VICTORY_BUDGET_PACK = '1'
     # Physical pages in 2 MiB sections instead of one giant section, so
     # Windows' large-page rebuild worker does not stall every map/unmap
     # while walking it (PR #44; measured on an 8 GB Ada mobile GPU).
@@ -126,7 +129,14 @@ if ($Dlss -ne 'off') {
         if ($settings.VICTORY_FRAMEGEN -eq '1') { $settings.VICTORY_TEXTURE_ROOM_PERCENT = if ($FrameGen) { '78' } else { '84' } }
     }
 }
-if ($fpsWanted -gt 0) { $settings.VICTORY_FRAME_INTERVAL_US = [string][int][math]::Round(1000000 / $fpsWanted) }
+if ($fpsWanted -ge 1000) {
+    # No wait of ours, and the title told 59 (not its "no limit", which halves a per-frame scale of its own):
+    # real game simulation speed from 15 to 59 rendered frames a second.
+    $settings.VICTORY_FRAME_INTERVAL_MS = '0'; $settings.VICTORY_TITLE_FPS = '59'
+}
+elseif ($fpsWanted -gt 0) {
+    $settings.VICTORY_FRAME_INTERVAL_MS = ([math]::Round(1000 / $fpsWanted, 3)).ToString([Globalization.CultureInfo]::InvariantCulture)
+}
 foreach ($k in $menu.Keys) {
     if ($k -like 'VICTORY_MENU_*') { continue }
     if ($menu[$k]) { $settings[$k] = $menu[$k] } else { $settings.Remove($k) }

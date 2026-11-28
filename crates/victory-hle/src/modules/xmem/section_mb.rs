@@ -109,8 +109,11 @@ pub(super) fn allocate_physical(n: usize, per: usize) -> std::io::Result<usize> 
         victory_gpu::title_memory_section(section.handle as usize, bytes, on_wine());
     }
     let mut table = page_table_mut();
-    let first = table.next_page;
-    table.next_page += n * FRAMES;
+    let Some(first) = table.take(n) else {
+        drop(table);
+        tracing::warn!(n, "XMemAllocatePhysicalPages: out of page numbers");
+        return Err(std::io::ErrorKind::OutOfMemory.into());
+    };
     let mut number = first;
     for section in &sections {
         for index in 0..section.pages {
