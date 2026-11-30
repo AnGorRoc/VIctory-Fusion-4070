@@ -47,10 +47,9 @@ $fpsWanted = $Fps
 if ($menu.Contains('VICTORY_MENU_CONSOLE')) { $SeriesS = $menu['VICTORY_MENU_CONSOLE'] -eq 'series-s' }
 if ($menu['VICTORY_MENU_RES'] -in '1440', '1080to1440', '4k') { $Res = $menu['VICTORY_MENU_RES'] }
 if ($menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance') { $Dlss = $menu['VICTORY_MENU_DLSS'] }
-if ($SeriesS -and $Dlss -eq 'dlaa') {
-    Write-Host "Notice: Series S clamps DLAA to 'quality' (1280x720 -> 1920x1080 native Series S render target) to avoid title init crash." -ForegroundColor Yellow
-    $Dlss = 'quality'
-}
+# Series S + DLAA is clamped to Quality by victory.exe itself (apps/victory/src/run.rs),
+# which covers every launch path (this script, Steam, PLAY_FRAMEGEN.cmd); no need to
+# duplicate that check here too.
 $timesWanted = $FrameGenX
 if ($menu.Contains('VICTORY_MENU_FRAMEGEN')) {
     $FrameGen = $menu['VICTORY_MENU_FRAMEGEN'] -match '^[1-6]$'
