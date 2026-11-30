@@ -62,7 +62,7 @@ pub(super) fn pages_per_section(mb: Option<&str>) -> usize {
 /// consecutively, as one request's; the first page's number. The host's
 /// error, with nothing made (the sections made so far close), if it refuses
 /// a section.
-pub(super) fn allocate_physical(n: usize, per: usize) -> std::io::Result<usize> {
+pub(super) fn allocate_physical(n: usize, per: usize, dir: Option<&Path>) -> std::io::Result<usize> {
     if n.checked_mul(PAGE).is_none_or(|size| size == 0) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
@@ -71,42 +71,18 @@ pub(super) fn allocate_physical(n: usize, per: usize) -> std::io::Result<usize> 
     let mut made = 0;
     while made < n {
         let pages = per.min(n - made);
-        let size = pages * PAGE;
-        // A pagefile-backed section of `size` bytes, its pages committed when
-        // first mapped or written (`commit`): the title asks for 6.1 GiB at
-        // once, which a busy host often cannot commit (error 1450).
-        // SAFETY: plain section creation.
-        let handle = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                std::ptr::null(),
-                // Under Wine a committed section is a sparse file, free until
-                // touched, and committing a reserved one page by page costs a
-                // wineserver request each that scans every range committed so
-                // far: commit it whole there.
-                PAGE_READWRITE | if on_wine() { SEC_COMMIT } else { SEC_RESERVE },
-                (size as u64 >> 32) as u32,
-                size as u32,
-                std::ptr::null(),
-            )
-        };
-        if handle.is_null() {
-            // Read before the sections made so far close (`sections` drops).
-            return Err(std::io::Error::last_os_error());
-        }
-        sections.push(Arc::new(Section {
-            handle,
-            pages,
-            window: std::sync::OnceLock::new(),
-            committed: (0..pages.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
-        }));
+        // Pagefile-backed (reserved until mapped on Windows, committed under
+        // Wine), or a sparse file under Wine when page files are set up, as
+        // upstream's single section ([`Section::new`]). A refusal closes the
+        // sections made so far (`sections` drops).
+        sections.push(Arc::new(Section::new(pages * PAGE, pages, dir)?));
         made += pages;
     }
     for section in &sections {
-        // For the GPU side's in-place census: only a committed section can be
-        // opened as a host heap.
+        // For the GPU side's in-place census: eligibility is the section's.
         let bytes = (section.pages * PAGE) as u64;
-        victory_gpu::title_memory_section(section.handle as usize, bytes, on_wine());
+        victory_gpu::title_memory_section(section.handle as usize, bytes, section.native_gpu_importable());
+        victory_gpu::procmem::section_made(bytes);
     }
     let mut table = page_table_mut();
     let Some(first) = table.take(n) else {
@@ -137,7 +113,7 @@ mod tests {
 
     /// `n` pages of one new request, in sections of at most `per` pages.
     fn allocate_in(n: usize, per: usize) -> Vec<usize> {
-        let first = allocate_physical(n, per).expect("allocated");
+        let first = allocate_physical(n, per, None).expect("allocated");
         (0..n).map(|k| first + k * FRAMES).collect()
     }
 
@@ -181,7 +157,7 @@ mod tests {
         }
         assert_eq!(pages_per_section(Some("1")), 16);
         assert_eq!(pages_per_section(Some(" 2 ")), 32);
-        assert!(allocate_physical(0, 32).is_err());
+        assert!(allocate_physical(0, 32, None).is_err());
     }
 
     /// (KainanP ee8b92e14) 33 pages: one section, or 2 MiB and one page;

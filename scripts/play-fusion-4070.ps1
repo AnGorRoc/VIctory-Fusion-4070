@@ -95,8 +95,6 @@ $settings = @{
     VICTORY_CARD_ROOM_FOR_TARGETS_MB = '1280'; VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS = '3000'
     VICTORY_WINDOWS_BAR_MB = '2048'; VICTORY_WINDOW_KB = '64'; VICTORY_WINDOW_TAILS = '1'
 
-    # 2b. PC Keyboard + Mouse Camera Compatibility (vc2)
-    VICTORY_MOUSE_CAMERA = '1'; VICTORY_MOUSE_AUTO = '1'; VICTORY_MOUSE_SENS = '1.0'
 
     # 3. Shader writes into big write-combined copies stay on the card (-5 ms/frame)
     VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
